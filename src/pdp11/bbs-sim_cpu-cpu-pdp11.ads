@@ -19,6 +19,7 @@
 with Ada.Containers.Synchronized_Queue_Interfaces;
 with Ada.Containers.Unbounded_Synchronized_Queues;
 with Ada.Containers.Vectors;
+with Ada.Unchecked_Conversion;
 with BBS.Sim_CPU.bus;
 with BBS.Sim_CPU.io;
 use type BBS.Sim_CPU.io.io_access;
@@ -644,6 +645,17 @@ private
    function memory(self : in out pdp11; addr : addr_bus) return word;
    function memory(self : in out pdp11; addr : addr_bus; dest : Boolean) return byte;
    function memory(self : in out pdp11; addr : addr_bus; dest : Boolean) return word;
+   --
+   --  Various unchecked conversions
+   --
+   --
+   function psw_to_word is new Ada.Unchecked_Conversion(source => status_word,
+                                                           target => word);
+   function word_to_psw is new Ada.Unchecked_Conversion(source => word,
+                                                           target => status_word);
+   --
+   function mode_to_uint2 is new Ada.Unchecked_Conversion(source => cpu_mode,
+                                                           target => uint2);
    --
    --  NOP instruction (set no condition codes)
    --

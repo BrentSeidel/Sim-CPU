@@ -19,6 +19,7 @@
 --  KT11 memory manager for for PDP-11.  Possibly includes configurable support
 --  for 22 bit addressing, supervisor mode, and separate I/D space.
 --
+with BBS.Sim_CPU.cpu.pdp11;
 package BBS.Sim_CPU.io.kt11 is
    --
    --  Address map for KT11.  This is, I believe the full set for all PDP-11
@@ -195,6 +196,10 @@ package BBS.Sim_CPU.io.kt11 is
    function translate(self : in out kt11; addr : addr_bus; mode : proc_mode;
                  addr_kind : addr_type; rw : Boolean; dest : Boolean) return addr_bus;
    --
+   --  Check processor mode if MMU is enabled.
+   --
+   procedure check_mode(self : in out kt11; mode : uint2; addr : word);
+   --
 private
    --
    --  Enable/Disable debugging message for this device specifically
@@ -280,6 +285,7 @@ private
       mmr0    : mmr0_type;  --  Memory Management Register 0
       mmr1    : word;  --  Memory Management Register 1
       mmr2    : word;  --  Memory Management Register 2
+      mmr3    : word;  --  Memory Management Register 3
       vector  : long;  --  Exception vector
    end record;
    --
@@ -332,6 +338,12 @@ private
    mmr0_sr0      : constant addr_bus := 8#777572#;
    mmr1_sr1      : constant addr_bus := 8#777574#;
    mmr2_sr2      : constant addr_bus := 8#777576#;
+   mmr3_sr3      : constant addr_bus := 8#777516#;
+   --
+   mode_kern  : constant uint2 := 0;
+   mode_super : constant uint2 := 1;
+   mode_unused : constant uint2 := 2;
+   mode_user  : constant uint2 := 3;
    --
    --  Functions/procedures for relocating pages
    --
@@ -339,9 +351,19 @@ private
    --  in MMR0.
    --
    function reloc_valid(self : in out kt11; cpdr : in out pdr; addr : addr_bus;
-                        rw : Boolean) return Boolean;
+                        rw : Boolean; mode : proc_mode) return Boolean;
    --
    procedure dump_reg(self : in out kt11);
+   --
+   function MMR0_to_word is new Ada.Unchecked_Conversion(source => mmr0_type,
+                                                         target => word);
+   function word_to_MMR0 is new Ada.Unchecked_Conversion(source => word,
+                                                         target => mmr0_type);
+   --
+   function PDR_to_word is new Ada.Unchecked_Conversion(source => pdr,
+                                                        target => word);
+   function word_to_PDR is new Ada.Unchecked_Conversion(source => word,
+                                                        target => pdr);
    --
    title : aliased constant String := "KT11";
    desc  : aliased constant String := "Memory management unit for PDP-11";

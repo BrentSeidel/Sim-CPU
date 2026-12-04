@@ -21,7 +21,6 @@ with Ada.Sequential_IO;
 with Ada.Strings.Unbounded;
 with Ada.Text_IO;
 with Ada.Text_IO.Unbounded_IO;
-with Ada.Unchecked_Conversion;
 with BBS.Sim_CPU.bus;
 with BBS.Sim_CPU.bus.pdp11;
 with BBS.Sim_CPU.CPU.pdp11.twoop;
@@ -31,11 +30,6 @@ with BBS.Sim_CPU.CPU.pdp11.line_8;
 with BBS.Sim_CPU.CPU.pdp11.exceptions;
 with BBS.Sim_CPU.CPU.pdp11.options;
 package body BBS.Sim_CPU.CPU.pdp11 is
-   --
-   function psw_to_word is new Ada.Unchecked_Conversion(source => status_word,
-                                                           target => word);
-   function word_to_psw is new Ada.Unchecked_Conversion(source => word,
-                                                           target => status_word);
    --
    --  ----------------------------------------------------------------------
    --  Simulator control
@@ -530,19 +524,10 @@ package body BBS.Sim_CPU.CPU.pdp11 is
 --  Code for the instruction processing.
 --
    procedure decode(self : in out pdp11) is
+      bus  : constant BBS.Sim_CPU.bus.pdp11.unibus_access := BBS.Sim_CPU.bus.pdp11.unibus_access(self.bus);
       temp : word;
    begin
       self.bus_error := False;
-      --
-      --  Check for odd PC value
-      --
-      if (self.pc and 1) = 1 then
-         Ada.Text_IO.Put_Line("CPU:  PC set to odd address " & toOct(self.pc));
-         Ada.Text_IO.Put_Line("   :  Previous PC is " & toOct(self.inst_pc));
-         BBS.Sim_CPU.CPU.pdp11.exceptions.process_exception(self,
-                                                            BBS.Sim_CPU.CPU.pdp11.exceptions.ex_004_assorted);
-         BBS.Sim_CPU.CPU.pdp11.exceptions.perform_exception(self);
-      end if;
       --
       --  Check for breakpoint
       --
@@ -599,11 +584,14 @@ package body BBS.Sim_CPU.CPU.pdp11 is
                                                                BBS.Sim_CPU.CPU.pdp11.exceptions.ex_010_res_inst);
       end case;
       --
-      --  Check for undexpected CPU mode and halt (for debugging)
+      --  Check for unexpected CPU mode and check MMU, if present
       --
-      if (self.psw.curr_mode /= mode_kern) and (self.psw.curr_mode /= mode_user) then
---         self.cpu_halt := True;
+      if (self.psw.curr_mode = mode_unused) or (not self.config.has_user and self.psw.curr_mode = mode_user) or
+         (not self.config.has_super and self.psw.curr_mode = mode_super) then
          Ada.Text_IO.Put_Line("CPU: Unsupported processor mode detected: " & cpu_mode'Image(self.psw.curr_mode));
+         if self.config.has_MMU18 or self.config.has_MMU22 then
+            bus.check_mode(mode_to_uint2(self.psw.curr_mode), self.inst_pc);
+         end if;
       end if;
       --
       --  Check for exceptions.
@@ -636,10 +624,6 @@ package body BBS.Sim_CPU.CPU.pdp11 is
          Ada.Text_IO.Put_Line("CPU: Instruction fetch from odd address " & toOct(self.pc));
          Ada.Text_IO.Put_Line("   : Instruction " & toOct(self.instr.b) & " at " &
             toOct(self.inst_pc));
-         BBS.Sim_CPU.CPU.pdp11.exceptions.process_exception(self,
-                                                            BBS.Sim_CPU.CPU.pdp11.exceptions.ex_004_assorted);
-         self.bus_error := True;
-         return instr_nop;
       end if;
       if self.psw.curr_mode = mode_kern then
          value := self.bus.readl16l(addr_bus(self.pc), PROC_KERN, ADDR_INST, temp);
@@ -698,8 +682,9 @@ package body BBS.Sim_CPU.CPU.pdp11 is
             return (reg => reg, mode => mode, size => size, kind => memory, address => temp);
          when 3 =>  --  Register post incrememnt deferred <@(Rx)+>
             temp := self.get_regw(reg);
+            self.set_regw(reg, temp + 2);
             temp := self.memory(addr_bus(temp));
-            self.set_regw(reg, self.get_regw(reg) + 2);
+--            self.set_regw(reg, self.get_regw(reg) + 2);
             return (reg => reg, mode => mode, size => size, kind => memory, address => temp);
          when 4 =>  --  Register indirect with pre decrement <-(Rx)>
             if (size = data_byte) and (reg < 6)then
@@ -805,14 +790,8 @@ package body BBS.Sim_CPU.CPU.pdp11 is
             end if;
          when 4 =>  --  Register indirect with pre decrement <-(Rx)>
             null;  --  Nothing to do
---            if (size = data_byte) and (reg < 6)then
---               self.set_regw(reg, self.get_regw(reg) - 1);
---            else
---               self.set_regw(reg, self.get_regw(reg) - 2);
---            end if;
          when 5 =>  --  Register indirect with pre decrement deferred <@-(Rx)>
             null;  --  Nothing to do
---            self.set_regw(reg, self.get_regw(reg) - 2);
          when 6 =>  --  Indexed <X(Rx)>
             null;  --  Nothing to do
          when 7 =>  --  Indexed deferred <@X(Rx)>
@@ -892,6 +871,7 @@ package body BBS.Sim_CPU.CPU.pdp11 is
             --  Note that I have not been able to find good documentation on the
             --  precise conditions for this.  The condition here is based on running
             --  the FKABD0.BIC traps test for PDP-11/34.
+            --
             if (ea.reg = 6) and (ea.address < self.config.stack_limit) and (ea.address >= 0)
               and (ea.mode = 4) and (self.psw.curr_mode = mode_kern) and not self.bus_error then
                Ada.Text_IO.Put_Line("CPU: Warning kernel stack limit exceeded while reading.");
@@ -931,6 +911,7 @@ package body BBS.Sim_CPU.CPU.pdp11 is
             --  Note that I have not been able to find good documentation on the
             --  precise conditions for this.  The condition here is based on running
             --  the FKABD0.BIC traps test for PDP-11/34.
+            --
             if (ea.reg = 6) and (ea.address < self.config.stack_limit) and (ea.address >= 0)
               and (ea.mode = 4) and (self.psw.curr_mode = mode_kern) then
                Ada.Text_IO.Put_Line("CPU: Error kernel stack limit exceeded while writing.");
@@ -968,6 +949,7 @@ package body BBS.Sim_CPU.CPU.pdp11 is
             --  Note that I have not been able to find good documentation on the
             --  precise conditions for this.  The condition here is based on running
             --  the FKABD0.BIC traps test for PDP-11/34.
+            --
             if (ea.reg = 6) and (ea.address < self.config.stack_limit) and (ea.address >= 0)
               and (ea.mode = 4) and (self.psw.curr_mode = mode_kern) then
                Ada.Text_IO.Put_Line("CPU: Kernel stack limit exceeded while writing.");
@@ -977,8 +959,6 @@ package body BBS.Sim_CPU.CPU.pdp11 is
             end if;
             --
             --  Write the data
-            --
-            --
             --  Check if there has already been a bus error. If not then write the data
             --
             if not self.bus_error then
@@ -1279,11 +1259,6 @@ package body BBS.Sim_CPU.CPU.pdp11 is
          Ada.Text_IO.Put_Line("CPU: Word write to odd address " & toHex(addr));
          Ada.Text_IO.Put_Line("   : Instruction " & toOct(self.instr.b) & " at " &
                                 toHex(self.inst_pc));
-         if not self.bus_error then
-            BBS.Sim_CPU.CPU.pdp11.exceptions.process_exception(self,
-                                                               BBS.Sim_CPU.CPU.pdp11.exceptions.ex_004_assorted);
-            self.bus_error := True;
-         end if;
       end if;
       if self.psw.curr_mode = mode_kern then
          self.bus.writel16l(addr, value, PROC_KERN, ADDR_DATA, temp);
@@ -1336,11 +1311,6 @@ package body BBS.Sim_CPU.CPU.pdp11 is
          Ada.Text_IO.Put_Line("CPU: Word read from odd address " & toHex(addr));
          Ada.Text_IO.Put_Line("   : Instruction " & toOct(self.instr.b) & " at " &
             toHex(self.inst_pc));
-         if not self.bus_error then
-            BBS.Sim_CPU.CPU.pdp11.exceptions.process_exception(self,
-                                                               BBS.Sim_CPU.CPU.pdp11.exceptions.ex_004_assorted);
-            self.bus_error := True;
-         end if;
       end if;
       if self.psw.curr_mode = mode_kern then
          value := bus.readl16lsd(addr, PROC_KERN, ADDR_DATA, temp, dest);

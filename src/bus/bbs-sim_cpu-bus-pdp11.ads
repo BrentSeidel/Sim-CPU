@@ -152,6 +152,10 @@ package BBS.Sim_CPU.bus.pdp11 is
    --
    overriding
    procedure reset(self : in out unibus);
+   --
+   --  Check processor mode if MMU is enabled.
+   --
+   procedure check_mode(self : in out unibus; mode : uint2; addr : word);
    --  ========================================================================
 private
    --

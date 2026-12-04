@@ -35,9 +35,9 @@
 (attach "KW11" #o777546 "MEM" (+ #o100 #x060000))
 ;
 ; Rx vector is #o060, Tx vector is #o064, both at BR4.  Combined value is #o15000060
-(attach "DL11" #o777560 "MEM" #o15000060 2171)
+(attach "DL11" #o777560 "MEM" #o15000060 2172)
 ;
-(print "Connect to the console on port 2171")
+(print "Connect to the console on port 2172")
 (print "Load the desired diagnostic routine, set desired tracing")
 (print "For diagnostics, set the start address to 80 (hex)")
 (print "and type RUN to start.")

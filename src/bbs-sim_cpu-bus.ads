@@ -16,7 +16,6 @@
 --  You should have received a copy of the GNU General Public License along
 --  with SimCPU. If not, see <https://www.gnu.org/licenses/>.
 --
---
 --  This package is the basis of the system bus.  This includes both memory,  I/O
 --  devices, and anything else that can be addressed by the processor.  It is
 --  possible to create memory systems with non-contiguous blocks of memory and
@@ -41,6 +40,24 @@ package BBS.Sim_CPU.bus is
    --
    procedure attach_io(self : in out bus; io_dev : BBS.Sim_CPU.io.io_access;
                        base_addr : addr_bus; which_bus : bus_type) is Null;
+   --
+   --  Some processors may have a more complex bus struction based on the
+   --  processor more and address type.  Memory is assumed to always be
+   --  attached to ADDR_DATA and ADDR_INST for all processor modes,
+   --  but this may change in the future.
+   --
+   --  This routine allows an I/O device to be attached to any combinations
+   --  off address type and processor mode.  It is defined as "null" so it
+   --  doesn't need to be implemented for simpler busses that don't need this.
+   --
+   --  Note that the address is assumed to be the same for whichever combination
+   --  the I/O device is attached to.
+   --
+   procedure attach_io(self : in out bus; io_dev : BBS.Sim_CPU.io.io_access;
+                        mode_none : Boolean; mode_kern : Boolean; mode_exec : Boolean;
+                        mode_sub : Boolean;  mode_user : Boolean;
+                        type_none : Boolean; type_intr : Boolean; type_data : Boolean;
+                        type_inst : Boolean; type_io : Boolean) is Null;
    --
    --  Called to attach a CPU to to a bus.  This is intended to be used by a CPU
    --  object when the attach_bus method of a CPU object is called.

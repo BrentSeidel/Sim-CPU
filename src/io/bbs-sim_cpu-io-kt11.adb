@@ -24,16 +24,6 @@ with BBS.Sim_CPU.CPU.pdp11;
 with BBS.Sim_CPU.CPU.pdp11.exceptions;
 package body BBS.Sim_CPU.io.kt11 is
    --
-   function MMR0_to_word is new Ada.Unchecked_Conversion(source => mmr0_type,
-                                                         target => word);
-   function word_to_MMR0 is new Ada.Unchecked_Conversion(source => word,
-                                                         target => mmr0_type);
-   --
-   function PDR_to_word is new Ada.Unchecked_Conversion(source => pdr,
-                                                        target => word);
-   function word_to_PDR is new Ada.Unchecked_Conversion(source => word,
-                                                        target => pdr);
-   --
    ex_250_mmu : BBS.Sim_CPU.CPU.pdp11.ex_info renames BBS.Sim_CPU.CPU.pdp11.exceptions.ex_250_mmu;
    --
 --   procedure setException(self : in out kt11; except : long) is
@@ -92,7 +82,7 @@ package body BBS.Sim_CPU.io.kt11 is
                   if self.host.trace.io or debug then
                      Ada.Text_IO.Put(" *Supervisor I PAR" & Integer'Image(num));
                   end if;
-                  if config.has_super and config.has_super then
+                  if config.has_super then
                      null;
                   end if;
                when kid_pdr_start .. kid_pdr_end + 1 =>
@@ -333,6 +323,12 @@ package body BBS.Sim_CPU.io.kt11 is
                      Ada.Text_IO.Put(" MMR2/SR2");
                   end if;
                   ret_val := self.mmr2;
+                  status := BUS_SUCC;
+               when mmr3_sr3 =>
+                  if self.host.trace.io or debug then
+                     Ada.Text_IO.Put(" MMR3/SR3");
+                  end if;
+                  ret_val := self.mmr3;
                   status := BUS_SUCC;
                when others =>
                   if self.host.trace.io or debug then
@@ -583,10 +579,10 @@ package body BBS.Sim_CPU.io.kt11 is
                      status := BUS_SUCC;
                   end if;
                when uid_pdr_start .. uid_pdr_end =>
+                  num := Integer(addr - uid_pdr_start)/2;
                   if self.host.trace.io or debug then
                      Ada.Text_IO.Put_Line(" User I/D PDR" & Integer'Image(num));
                   end if;
-                  num := Integer(addr - uid_pdr_start)/2;
                   if config.has_user then
                      if config.has_mmu22 then
                         self.uid_pdr(num) := word_to_pdr(wvalue and mask22);
@@ -667,7 +663,7 @@ package body BBS.Sim_CPU.io.kt11 is
    function translate(self : in out kt11; addr : addr_bus; mode : proc_mode;
                       addr_kind : addr_type; rw : Boolean; dest : Boolean) return addr_bus is
       config : constant BBS.Sim_CPU.cpu.pdp11.features := BBS.Sim_CPU.cpu.pdp11.pdp11_access(self.host).getConfig;
-      num    : Integer;
+      num    : Integer;  --  Page number
       cpar   : addr_bus;
       cpdr   : pdr;
       taddr  : addr_bus;
@@ -686,11 +682,14 @@ package body BBS.Sim_CPU.io.kt11 is
          end if;
       else
          num   := Integer((addr and 16#E000#)/16#2000#);
+         if not (self.mmr0.tabsent or self.mmr0.tlength or self.mmr0.tread) then
+            self.mmr0.page := uint3(uint32(num) and 7);
+         end if;
          taddr := addr and 16#1FFF#;
          case mode is
             when PROC_KERN =>
                cpdr := self.kid_pdr(num);
-               if self.reloc_valid(cpdr, addr, rw) then
+               if self.reloc_valid(cpdr, addr, rw, mode) then
                   if config.has_MMU22 then
                      cpar := addr_bus(self.kid_par(num));
                      taddr := taddr + cpar*16#40#;
@@ -703,7 +702,6 @@ package body BBS.Sim_CPU.io.kt11 is
                   end if;
                else
                   Ada.Text_IO.Put_Line("KT11: Kernel translation failed for PAR/PDR" & Integer'Image(num));
-                  self.mmr0.mode := 0;
                   taddr := bad_addr;
                end if;
                return taddr;
@@ -713,14 +711,16 @@ package body BBS.Sim_CPU.io.kt11 is
                else
                   Ada.Text_IO.Put_Line("KT11: Supervisor processor mode not enabled.");
                   self.host.interrupt(long(ex_250_mmu.vector) + long(ex_250_mmu.priority)*16#1_0000#);
-                  self.mmr0.tabsent := True;
-                  self.mmr0.tlength := True;
+                  if not (self.mmr0.tabsent or self.mmr0.tlength or self.mmr0.tread) then
+                     self.mmr0.tabsent := True;
+                     self.mmr0.tlength := True;
+                  end if;
                   return bad_addr;
                end if;
             when PROC_USER =>
                if config.has_user then
                   cpdr := self.uid_pdr(num);
-                  if self.reloc_valid(cpdr, addr, rw) then
+                  if self.reloc_valid(cpdr, addr, rw, mode) then
                      if config.has_MMU22 then
                         cpar := addr_bus(self.uid_par(num));
                         taddr := taddr + cpar*16#40#;
@@ -733,7 +733,6 @@ package body BBS.Sim_CPU.io.kt11 is
                      end if;
                   else
                      Ada.Text_IO.Put_Line("KT11: User translation failed for PAR/PDR" & Integer'Image(num));
-                     self.mmr0.mode := 3;
                      taddr := bad_addr;
                   end if;
                   return taddr;
@@ -744,8 +743,10 @@ package body BBS.Sim_CPU.io.kt11 is
             when others =>
                Ada.Text_IO.Put_Line("KT11: Unused processor mode not supported.");
                self.host.interrupt(long(ex_250_mmu.vector) + long(ex_250_mmu.priority)*16#1_0000#);
-               self.mmr0.tabsent := True;
-               self.mmr0.tlength := True;
+               if not (self.mmr0.tabsent or self.mmr0.tlength or self.mmr0.tread) then
+                  self.mmr0.tabsent := True;
+                  self.mmr0.tlength := True;
+               end if;
                return bad_addr;
          end case;
          Ada.Text_IO.Put_Line("KT11: Enabling is not yet supported");
@@ -757,7 +758,7 @@ package body BBS.Sim_CPU.io.kt11 is
    --  in MMR0.
    --
    function reloc_valid(self : in out kt11; cpdr : in out pdr; addr : addr_bus;
-                        rw : Boolean) return Boolean is
+                        rw : Boolean; mode : proc_mode) return Boolean is
       block : constant byte := byte((addr and 16#1FC0#)/16#40#);
       plf   : constant byte := byte(cpdr.plf);
       lenf  : Boolean := (not cpdr.ed and (block <= plf)) or
@@ -769,27 +770,56 @@ package body BBS.Sim_CPU.io.kt11 is
       if ((cpdr.acf = 6) or ((cpdr.acf = 2) and not rw)) and lenf then
          return True;
       end if;
-      self.mmr0.page    := uint3((addr and 16#E000#)/16#2000#);
-      if (cpdr.acf = 0) or (cpdr.acf = 1) or (cpdr.acf = 4) or (cpdr.acf = 5) then
-         Ada.Text_IO.Put_Line("KT11: Page not resident failure addr " & toOct(addr));
-         self.mmr0.tabsent := True;
+      if not (self.mmr0.tabsent or self.mmr0.tlength or self.mmr0.tread) then
+         case mode is
+            when PROC_KERN =>
+               self.mmr0.mode := mode_kern;
+            when PROC_SUP =>
+               self.mmr0.mode := mode_super;
+            when PROC_USER =>
+               self.mmr0.mode := mode_user;
+            when others =>
+               self.mmr0.mode := mode_unused;
+         end case;
+         self.mmr0.page := uint3((addr and 16#E000#)/16#2000#);
+         if (cpdr.acf = 0) or (cpdr.acf = 1) or (cpdr.acf = 4) or (cpdr.acf = 5) then
+            Ada.Text_IO.Put_Line("KT11: " & proc_mode'Image(mode) & " Page not resident failure addr " & toOct(addr));
+            self.mmr0.tabsent := True;
+         end if;
+         if not lenf then
+            Ada.Text_IO.Put_Line("KT11: " & proc_mode'Image(mode) & " Page length failure addr " & toOct(addr) &
+                                 ", block " & toOct(word(block)) & ", PLF " &
+                                 toOct(byte(cpdr.plf)) & ", expansion " & Boolean'Image(cpdr.ed));
+            self.mmr0.tlength := True;
+         end if;
+         if rw and ((cpdr.acf = 2) or (cpdr.acf = 3)) then
+            Ada.Text_IO.Put_Line("KT11: " & proc_mode'Image(mode) & " Page read only failure addr " & toOct(addr));
+            self.mmr0.tread   := True;
+         end if;
       end if;
-      if not lenf then
-         Ada.Text_IO.Put_Line("KT11: Page length failure addr " & toOct(addr) &
-                                ", block " & toOct(word(block)) & ", PLF " &
-                                toOct(byte(cpdr.plf)) & ", expansion " & Boolean'Image(cpdr.ed));
-         self.mmr0.tlength := True;
-      end if;
-      if rw and ((cpdr.acf = 2) or (cpdr.acf = 3)) then
-         Ada.Text_IO.Put_Line("KT11: Page read only failure addr " & toOct(addr));
-         self.mmr0.tread   := True;
-      end if;
-      Ada.Text_IO.Put_Line("KT11: Relocation failed MMR0: " & toOct(MMR0_to_word(self.mmr0)) &
+      Ada.Text_IO.Put_Line("KT11: " & proc_mode'Image(mode) & " Relocation failed MMR0: " & toOct(MMR0_to_word(self.mmr0)) &
                              ", PDR: " & toOct(PDR_to_word(cpdr)) & ", Page " &
                           Integer'Image(Integer((addr and 16#E000#)/16#2000#)));
       self.dump_reg;
       self.host.interrupt(long(ex_250_mmu.vector) + long(ex_250_mmu.priority)*16#1_0000#);
       return False;
+   end;
+   --
+   --  Check processor mode if MMU is enabled.
+   --
+   procedure check_mode(self : in out kt11; mode : uint2; addr : word) is
+   begin
+      if self.mmr0.enable then
+         if not (self.mmr0.tabsent or self.mmr0.tlength or self.mmr0.tread) then
+            self.mmr0 := word_to_MMR0(0);
+            self.mmr0.tabsent := True;
+            self.mmr0.mode := mode;
+            self.mmr0.page := 1;
+            self.mmr0.enable := True;
+            self.mmr2 := addr;
+            self.host.interrupt(long(ex_250_mmu.vector) + long(ex_250_mmu.priority)*16#1_0000#);
+         end if;
+      end if;
    end;
    --
    --  Print Kernel and User PARs and PDRs and other registers as needed for debugging

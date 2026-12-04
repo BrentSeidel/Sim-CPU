@@ -60,7 +60,6 @@ package BBS.Sim_CPU is
    --  Processor modes
    --
    type proc_mode is (PROC_NONE, PROC_KERN, PROC_EXEC, PROC_SUP, PROC_USER);
-   --
    for proc_mode use (PROC_NONE => 0,
                       PROC_KERN => 16#01#,
                       PROC_EXEC => 16#02#,
@@ -71,7 +70,6 @@ package BBS.Sim_CPU is
    --  Address types
    --
    type addr_type is (ADDR_NONE, ADDR_INTR, ADDR_DATA, ADDR_INST, ADDR_IO);
-   --
    for addr_type use (ADDR_NONE => 0,
                       ADDR_INTR => 16#01#,
                       ADDR_DATA => 16#02#,

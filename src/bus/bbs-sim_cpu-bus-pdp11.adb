@@ -46,6 +46,15 @@ package body BBS.Sim_CPU.bus.pdp11 is
       end if;
    end;
    --
+   --  Check processor mode if MMU is enabled.
+   --
+   procedure check_mode(self : in out unibus; mode : uint2; addr : word) is
+   begin
+      if self.has_mmu then
+         self.mmu.check_mode(mode, addr);
+      end if;
+   end;
+   --
    --  Bus transactions depend on the address, the processor mode, and the address
    --  type.
    --

@@ -16,7 +16,6 @@
 --  You should have received a copy of the GNU General Public License along
 --  with SimCPU. If not, see <https://www.gnu.org/licenses/>.
 --
---
 --  Bus with 8 bit memory attached.
 --
 with Ada.Containers.Indefinite_Ordered_Maps;

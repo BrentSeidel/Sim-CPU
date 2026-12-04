@@ -773,8 +773,6 @@ package body BBS.Sim_CPU.CPU.PDP11.Line_0 is
    --
    --  Set trap to False for RTI or True for RTT
    --
-   function word_to_psw is new Ada.Unchecked_Conversion(source => word,
-                                                           target => status_word);
    procedure RTI(self : in out PDP11; trap : Boolean) is
       ea_pc   : constant operand := self.get_ea(6, 2, data_word);  --  Pop PC from stack
       ea_psw  : constant operand := self.get_ea(6, 2, data_word);  --  Pop PSW from stack
@@ -793,35 +791,44 @@ package body BBS.Sim_CPU.CPU.PDP11.Line_0 is
       temp_pc := self.get_ea(ea_pc);
       if not self.bus_error then
          new_psw := word_to_psw(self.get_ea(ea_psw));
-         if not self.bus_error then
-            if old_psw.curr_mode /= new_psw.curr_mode then  --  Mode changed?
-               new_psw.prev_mode := old_psw.curr_mode;
-            end if;
-            if new_psw.curr_mode < old_psw.curr_mode then
-               new_psw.curr_mode := old_psw.curr_mode;
-            end if;
-            self.psw := new_psw;
-            if trap then
-               self.trace_delay := 1;
-            else
-               self.trace_delay := 0;
-            end if;
-            temp := self.memory(addr_bus(temp_pc));  --  Probe new PC in new mode
-            if not self.bus_error then
-               self.pc  := temp_pc;
-            else
-               Ada.Text_IO.Put_Line("CPU: Bus error during RTI/RTT probe of new PC");
-            end if;
-            if self.trace.control then
-               if trap then
-                  Ada.Text_IO.Put_Line(self.put_target(self.pc, "RTT target", self.inst_pc));
-               else
-                  Ada.Text_IO.Put_Line(self.put_target(self.pc, "RTI target", self.inst_pc));
-               end if;
-            end if;
-         else
+         if self.bus_error then
             Ada.Text_IO.Put_Line("CPU: Bus error during RTI/RTT pop of PSW");
             self.undo_ea(ea_psw);
+            return;
+         end if;
+         if old_psw.curr_mode = mode_kern then
+            null;
+         elsif old_psw.curr_mode = mode_super then
+            if new_psw.curr_mode = mode_kern then
+               new_psw.curr_mode := mode_super;
+            end if;
+            if new_psw.prev_mode = mode_kern then
+               new_psw.prev_mode := mode_super;
+            end if;
+            new_psw.priority := old_psw.priority;
+         else
+            new_psw.curr_mode := mode_user;
+            new_psw.prev_mode := mode_user;
+            new_psw.priority := old_psw.priority;
+         end if;
+         self.psw := new_psw;
+         if trap then
+            self.trace_delay := 1;
+         else
+            self.trace_delay := 0;
+         end if;
+         temp := self.memory(addr_bus(temp_pc));  --  Probe new PC in new mode
+         if not self.bus_error then
+            self.pc  := temp_pc;
+         else
+            Ada.Text_IO.Put_Line("CPU: Bus error during RTI/RTT probe of new PC");
+         end if;
+         if self.trace.control then
+            if trap then
+               Ada.Text_IO.Put_Line(self.put_target(self.pc, "RTT target", self.inst_pc));
+            else
+               Ada.Text_IO.Put_Line(self.put_target(self.pc, "RTI target", self.inst_pc));
+            end if;
          end if;
       else
          Ada.Text_IO.Put_Line("CPU: Bus error during RTI/RTT pop of PC");
@@ -868,96 +875,97 @@ package body BBS.Sim_CPU.CPU.PDP11.Line_0 is
    --  Documentation for MFPI and MTPI is rather sparse.  Most of the special logic
    --  is determined by what makes the diagnostic routines pass.  Until separate
    --  I/D space is implemented, MFPI is the same as MFPD and MTPI is the same as
-   --  MTPD.
+   --  MTPD.  Note that these instruction place no restrictions on current mode
+   --  being User and previous mode being Kernel.  It is the responsibility of
+   --  Kernel mode software to ensure that the previous mode bits are properly set
+   --  when switching to user mode.
+   --
+   --  From the 1983 PDP-11 Architecture Handbook for MFPD/MFPI:
+   --  Pushes a word onto the current R6 stack from an address in previous space
+   --  determined by PS<13:12>.  The source address is computed using the current
+   --  registers and memory map.  When MPFI is executed and both previous mode and
+   --  current mode are User, the instruction functions as thoug it were MFPD.
    --
    procedure MFPI(self : in out PDP11) is
-      psw : constant status_word := self.psw;
       ea_src  : constant operand := self.get_ea(self.instr.f2.reg_dest, self.instr.f2.mode_dest, data_word);
+      psw     : constant status_word := self.psw;
       val     : word;
       mode    : cpu_mode;
    begin
+      mode := self.psw.prev_mode;
       --
-      --  User mode shouldn't be able to get any kernel mode information.
+      --  Temporarily set the current mode to previous mode.
       --
-      if (self.psw.curr_mode = mode_kern) then
-         mode := self.psw.prev_mode;
-      else
-         mode := mode_user;
-      end if;
+      self.psw.curr_mode := mode;
       if self.trace.instr then
          Ada.Text_IO.Put_Line("MFPI " & self.put_ea(ea_src) & " current " & cpu_mode'Image(self.psw.curr_mode)
-                             & ", previous " & cpu_mode'Image(self.psw.prev_mode));
+                              & ", previous " & cpu_mode'Image(self.psw.prev_mode));
       end if;
-      self.psw.curr_mode := mode;
-      val := self.get_ea(ea_src, mode);
-      self.psw := psw;
-      --
-      --  Diagnostic FKAAC0.BIC expects that user mode be able to read the KSP.
-      --  I don't agree with this, but here is a hack to get it to pass.  This might
-      --  also only be possible when the MMU is disabled.
-      --
-      if (ea_src.kind = register) then
-         if (ea_src.reg = 6) and (psw.curr_mode = mode_user) and (psw.prev_mode = mode_kern) then
-            val := self.ksp;
-         end if;
-      end if;
-      if not self.bus_error then
-         declare
-            ea_dest : constant operand := self.get_ea(6, 4, data_word);  --  Push to stack
-         begin
-            self.set_ea(ea_dest, val);
-         end;
-         self.psw.zero     := (val = 0);
-         self.psw.negative := ((val and 16#8000#) /= 0);
-         self.psw.overflow := False;
-      else
+      val := self.get_ea(ea_src);
+      if self.bus_error then
          self.undo_ea(ea_src);
+         --
+         --  Restore processor mode and return, if bus error occured
+         --
+         self.psw := psw;
+         return;
       end if;
+      --
+      --  Restore processor mode and set flags
+      --
+      self.psw := psw;
+      declare
+         ea_dest : constant operand := self.get_ea(6, 4, data_word);  --  Push to stack
+      begin
+         self.set_ea(ea_dest, val);
+      end;
+      self.psw.zero     := (val = 0);
+      self.psw.negative := ((val and 16#8000#) /= 0);
+      self.psw.overflow := False;
    end;
    --
+   --  From the 1983 PDP-11 Architecture Handbook for MFPD/MFPI:
+   --  This instruction pops a word off the current R6 stack determined by
+   --  PS bits <15:14> and stores that word into an address in the previous
+   --  space determined by PS bits <13:12>.  The destination address is computed
+   --  using the current registers and memory map.
+   --
    procedure MTPI(self : in out PDP11) is
-      ea_src : constant operand := self.get_ea(6, 2, data_word);  --  Pop from stack
+      ea_src  : constant operand := self.get_ea(6, 2, data_word);  --  Pop from stack
       ea_dest : constant operand := self.get_ea(self.instr.f2.reg_dest, self.instr.f2.mode_dest, data_word);
       psw     : constant status_word := self.psw;
       val     : constant word := self.get_ea(ea_src, True);
       mode    : cpu_mode;
    begin
+      mode := self.psw.prev_mode;
       --
-      --  User mode shouldn't be able to set any kernel mode information.
+      --  Temporarily set the current mode to previous mode.
       --
-      if (self.psw.curr_mode = mode_kern) then
-         mode := self.psw.prev_mode;
-      else
-         mode := mode_user;
-      end if;
-      if self.trace.instr then
-         Ada.Text_IO.Put_Line("MTPI " & self.put_ea(ea_dest) & " current " & cpu_mode'Image(self.psw.curr_mode)
-                              & ", previous " & cpu_mode'Image(self.psw.prev_mode));
-         Ada.Text_IO.Put_Line("MTPI: SP is " & toOct(self.get_regw(6)) & " dest value is " & toOct(val));
-      end if;
       self.psw.curr_mode := mode;
-      self.set_ea(ea_dest, val, mode);
-      --
-      --  Diagnostic FKAAC0.BIC expects that user mode be able to set the KSP.
-      --  I don't agree with this, but here is a hack to get it to pass.  This might
-      --  also only be possible when the MMU is disabled.
-      --
-      if (ea_dest.kind = register) then
-         if (ea_dest.reg = 6) and (psw.curr_mode = mode_user) and (psw.prev_mode = mode_kern) then
-            self.ksp := val;
-         end if;
+      if self.trace.instr then
+         Ada.Text_IO.Put_Line("MTPI " & self.put_ea(ea_dest) & " current " & cpu_mode'Image(psw.curr_mode)
+                              & ", previous " & cpu_mode'Image(psw.prev_mode));
       end if;
+      self.set_ea(ea_dest, val);
       self.psw := psw;
-      if not self.bus_error then
-         self.psw.zero     := (val = 0);
-         self.psw.negative := ((val and 16#8000#) /= 0);
-         self.psw.overflow := False;
-      else
+      if self.bus_error then
          --
          --  Oddly, MTPI seems to require this while MTPD doesn't.
          --
          self.undo_ea(ea_dest);
+         --
+         --  Restore processor mode and return, if bus error occured
+         --
+         self.psw := psw;
+         return;
       end if;
+      --
+      --  Restore processor mode and set flags
+      --
+      self.psw := psw;
+      self.psw.zero     := (val = 0);
+      self.psw.negative := ((val and 16#8000#) /= 0);
+      self.psw.overflow := False;
    end;
    --
 end;
